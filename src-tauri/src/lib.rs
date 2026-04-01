@@ -3,7 +3,6 @@ use std::sync::Mutex;
 
 use kawoosh_core::graphql::execute_graphql;
 use kawoosh_core::http::HttpClient;
-use kawoosh_core::keychain::InMemorySecretStore;
 use kawoosh_core::loader::Workspace;
 use kawoosh_core::request::Request;
 use kawoosh_core::resolve::{resolve_graphql_request, resolve_rest_request};
@@ -14,7 +13,6 @@ use tauri::State;
 struct AppState {
     workspace: Mutex<Option<Workspace>>,
     client: HttpClient,
-    store: InMemorySecretStore,
 }
 
 #[derive(Serialize)]
@@ -175,7 +173,6 @@ pub fn run() {
         .manage(AppState {
             workspace: Mutex::new(None),
             client: HttpClient::new(),
-            store: InMemorySecretStore::new(HashMap::new()),
         })
         .invoke_handler(tauri::generate_handler![load_workspace, send_request,])
         .run(tauri::generate_context!())

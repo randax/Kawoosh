@@ -76,11 +76,13 @@ pub async fn execute(
                     col.config.name,
                     col.requests.len()
                 );
+                let client = HttpClient::new();
                 let result = match run_collection(
                     col,
                     &workspace.config,
                     env_vars,
                     &store,
+                    &client,
                     &RunOptions { continue_on_error },
                 )
                 .await

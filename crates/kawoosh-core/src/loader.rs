@@ -59,7 +59,7 @@ impl Workspace {
             let file_path = entry.path();
             let is_yaml = file_path
                 .extension()
-                .map_or(false, |e| e == "yaml" || e == "yml");
+                .is_some_and(|e| e == "yaml" || e == "yml");
             if !is_yaml {
                 continue;
             }
@@ -120,7 +120,7 @@ impl Workspace {
                 let p = e.path();
                 let is_yaml = p
                     .extension()
-                    .map_or(false, |ext| ext == "yaml" || ext == "yml");
+                    .is_some_and(|ext| ext == "yaml" || ext == "yml");
                 let name = e.file_name().to_string_lossy().to_string();
                 is_yaml && name != "collection.yaml" && name != "collection.yml"
             })

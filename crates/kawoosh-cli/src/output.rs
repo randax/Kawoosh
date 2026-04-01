@@ -77,7 +77,7 @@ pub fn print_collection_results(results: &[RunResult], success: bool) {
             .filter(|r| {
                 r.extraction
                     .as_ref()
-                    .map_or(false, |e| !e.assertions_passed)
+                    .is_some_and(|e| !e.assertions_passed)
             })
             .count();
         eprintln!(

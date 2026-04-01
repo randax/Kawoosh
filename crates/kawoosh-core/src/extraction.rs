@@ -4,8 +4,9 @@ use serde_json_path::JsonPath;
 
 use crate::errors::KawooshError;
 use crate::request::AfterResponse;
-use crate::response::{HttpResponse, ResponseBody};
+use crate::response::HttpResponse;
 
+#[derive(Debug, Clone)]
 pub struct ExtractionResult {
     pub variables: HashMap<String, String>,
     pub assertions_passed: bool,
