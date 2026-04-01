@@ -8,6 +8,7 @@ pub mod graphql;
 pub mod http;
 pub mod keychain;
 pub mod loader;
+pub mod oauth2;
 pub mod request;
 pub mod resolve;
 pub mod response;
