@@ -1,0 +1,11 @@
+[package]
+name = "kawoosh-cli"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "kawoosh"
+path = "src/main.rs"
+
+[dependencies]
+kawoosh-core = { path = "../kawoosh-core" }
