@@ -5,6 +5,7 @@ pub mod errors;
 pub mod http;
 pub mod loader;
 pub mod request;
+pub mod resolve;
 pub mod response;
 pub mod variables;
 pub mod workspace;
