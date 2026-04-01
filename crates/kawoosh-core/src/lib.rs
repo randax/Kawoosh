@@ -3,6 +3,7 @@ pub mod auth_resolve;
 pub mod collection;
 pub mod environment;
 pub mod errors;
+pub mod extraction;
 pub mod http;
 pub mod keychain;
 pub mod loader;
