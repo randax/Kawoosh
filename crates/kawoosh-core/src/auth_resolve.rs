@@ -3,7 +3,9 @@ use base64::Engine;
 
 use crate::auth::{ApiKeyLocation, AuthConfig};
 use crate::errors::KawooshError;
+use crate::http::HttpClient;
 use crate::keychain::SecretStore;
+use crate::oauth2::obtain_token;
 use crate::request::RestRequest;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -63,9 +65,28 @@ pub fn resolve_auth(
         }
         AuthConfig::OAuth2 { .. } => {
             Err(KawooshError::InvalidRequest(
-                "OAuth2 not yet implemented".to_string(),
+                "OAuth2 requires async resolution. Use resolve_auth_async instead.".to_string(),
             ))
         }
+    }
+}
+
+/// Async version of resolve_auth that handles OAuth2 (which requires HTTP calls).
+/// For non-OAuth2 auth types, delegates to the sync `resolve_auth`.
+pub async fn resolve_auth_async(
+    auth: &AuthConfig,
+    store: &dyn SecretStore,
+    client: &HttpClient,
+) -> Result<ResolvedAuth, KawooshError> {
+    match auth {
+        AuthConfig::OAuth2 { .. } => {
+            let token = obtain_token(auth, store, client).await?;
+            Ok(ResolvedAuth::Header {
+                name: "Authorization".to_string(),
+                value: format!("Bearer {}", token),
+            })
+        }
+        _ => resolve_auth(auth, store),
     }
 }
 
@@ -304,5 +325,33 @@ mod tests {
             req.url,
             "http://example.com/api?page=1&api_key=abc123"
         );
+    }
+
+    #[tokio::test]
+    async fn test_resolve_oauth2_cached_token() {
+        let store = store_with(&[
+            ("kawoosh:api:token", "cached-oauth-token"),
+            ("kawoosh:api:secret", "secret"),
+        ]);
+        let auth = AuthConfig::OAuth2 {
+            token_url: "http://unused/token".to_string(),
+            client_id: "client".to_string(),
+            scopes: vec![],
+            grant_type: "client_credentials".to_string(),
+            client_secret_ref: "kawoosh:api:secret".to_string(),
+            token_ref: "kawoosh:api:token".to_string(),
+            refresh_token_ref: "kawoosh:api:refresh".to_string(),
+        };
+        let client = crate::http::HttpClient::new();
+        let resolved = resolve_auth_async(&auth, &store, &client)
+            .await
+            .unwrap();
+        match resolved {
+            ResolvedAuth::Header { name, value } => {
+                assert_eq!(name, "Authorization");
+                assert_eq!(value, "Bearer cached-oauth-token");
+            }
+            _ => panic!("Expected header"),
+        }
     }
 }
