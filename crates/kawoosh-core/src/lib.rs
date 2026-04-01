@@ -3,4 +3,5 @@ pub mod collection;
 pub mod environment;
 pub mod errors;
 pub mod request;
+pub mod variables;
 pub mod workspace;
