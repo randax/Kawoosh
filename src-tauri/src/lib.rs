@@ -4,15 +4,21 @@ use std::sync::Mutex;
 use kawoosh_core::graphql::execute_graphql;
 use kawoosh_core::http::HttpClient;
 use kawoosh_core::loader::Workspace;
-use kawoosh_core::request::Request;
+use kawoosh_core::request::{Request, RequestBody, RestRequest};
 use kawoosh_core::resolve::{resolve_graphql_request, resolve_rest_request};
 use kawoosh_core::variables::VariableResolver;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::State;
 
 struct AppState {
     workspace: Mutex<Option<Workspace>>,
     client: HttpClient,
+}
+
+#[derive(Deserialize)]
+struct AdHocHeader {
+    name: String,
+    value: String,
 }
 
 #[derive(Serialize)]
@@ -167,6 +173,78 @@ async fn send_request(
     })
 }
 
+#[tauri::command]
+async fn send_adhoc_request(
+    method: String,
+    url: String,
+    headers: Vec<AdHocHeader>,
+    body: Option<String>,
+    body_type: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<ResponseInfo, String> {
+    let header_map: HashMap<String, String> = headers
+        .into_iter()
+        .filter(|h| !h.name.is_empty())
+        .map(|h| (h.name, h.value))
+        .collect();
+
+    let request_body = match (body, body_type) {
+        (Some(content), Some(bt)) if !content.is_empty() => {
+            let yaml_content = if bt == "json" {
+                let json_val: serde_json::Value =
+                    serde_json::from_str(&content).map_err(|e| format!("Invalid JSON body: {}", e))?;
+                serde_yaml::to_value(&json_val).map_err(|e| format!("Body conversion error: {}", e))?
+            } else {
+                serde_yaml::Value::String(content)
+            };
+            Some(RequestBody {
+                body_type: bt,
+                content: yaml_content,
+            })
+        }
+        _ => None,
+    };
+
+    let rest_req = RestRequest {
+        name: "Ad-hoc request".to_string(),
+        method: method.to_uppercase(),
+        url,
+        headers: header_map,
+        body: request_body,
+        auth: None,
+        after_response: None,
+    };
+
+    let response = state
+        .client
+        .send_rest(&rest_req)
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let body_text = response
+        .body
+        .as_text()
+        .map(|t| {
+            serde_json::from_str::<serde_json::Value>(t)
+                .ok()
+                .and_then(|v| serde_json::to_string_pretty(&v).ok())
+                .unwrap_or_else(|| t.to_string())
+        })
+        .unwrap_or_else(|| format!("({} bytes binary)", response.body_size()));
+
+    let body_size = response.body_size();
+    let duration_ms = response.duration.as_millis() as u64;
+
+    Ok(ResponseInfo {
+        status: response.status,
+        status_text: response.status_text,
+        headers: response.headers,
+        body: body_text,
+        duration_ms,
+        body_size,
+    })
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -174,7 +252,11 @@ pub fn run() {
             workspace: Mutex::new(None),
             client: HttpClient::new(),
         })
-        .invoke_handler(tauri::generate_handler![load_workspace, send_request,])
+        .invoke_handler(tauri::generate_handler![
+            load_workspace,
+            send_request,
+            send_adhoc_request,
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

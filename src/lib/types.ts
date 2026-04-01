@@ -24,3 +24,8 @@ export interface ResponseInfo {
   duration_ms: number;
   body_size: number;
 }
+
+export interface AdHocHeader {
+  name: string;
+  value: string;
+}
