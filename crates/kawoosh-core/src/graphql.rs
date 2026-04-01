@@ -80,6 +80,212 @@ pub async fn execute_graphql(
     })
 }
 
+// --- Schema introspection ---
+
+const INTROSPECTION_QUERY: &str = r#"
+query IntrospectionQuery {
+  __schema {
+    queryType { name }
+    mutationType { name }
+    types {
+      kind
+      name
+      fields(includeDeprecated: false) {
+        name
+        args {
+          name
+          type { kind name ofType { kind name ofType { kind name ofType { kind name } } } }
+        }
+        type { kind name ofType { kind name ofType { kind name ofType { kind name } } } }
+      }
+    }
+  }
+}
+"#;
+
+#[derive(Debug, Clone)]
+pub struct GraphQlSchema {
+    pub query_type: Option<String>,
+    pub mutation_type: Option<String>,
+    pub types: HashMap<String, SchemaType>,
+}
+
+#[derive(Debug, Clone)]
+pub struct SchemaType {
+    pub name: String,
+    pub kind: String,
+    pub fields: Vec<SchemaField>,
+}
+
+#[derive(Debug, Clone)]
+pub struct SchemaField {
+    pub name: String,
+    pub type_ref: String,
+    pub args: Vec<SchemaArg>,
+}
+
+#[derive(Debug, Clone)]
+pub struct SchemaArg {
+    pub name: String,
+    pub type_ref: String,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct IntrospectionResult {
+    data: IntrospectionData,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct IntrospectionData {
+    __schema: IntrospectionSchema,
+}
+
+#[derive(Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct IntrospectionSchema {
+    query_type: Option<IntrospectionNameRef>,
+    mutation_type: Option<IntrospectionNameRef>,
+    types: Vec<IntrospectionType>,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct IntrospectionNameRef {
+    name: String,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct IntrospectionType {
+    kind: String,
+    name: Option<String>,
+    fields: Option<Vec<IntrospectionField>>,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct IntrospectionField {
+    name: String,
+    args: Vec<IntrospectionArg>,
+    #[serde(rename = "type")]
+    field_type: IntrospectionTypeRef,
+}
+
+#[derive(Debug, serde::Deserialize)]
+struct IntrospectionArg {
+    name: String,
+    #[serde(rename = "type")]
+    arg_type: IntrospectionTypeRef,
+}
+
+#[derive(Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct IntrospectionTypeRef {
+    kind: String,
+    name: Option<String>,
+    of_type: Option<Box<IntrospectionTypeRef>>,
+}
+
+pub async fn introspect(
+    client: &HttpClient,
+    url: &str,
+    headers: &HashMap<String, String>,
+) -> Result<GraphQlSchema, KawooshError> {
+    let request = GraphQlRequest {
+        name: "__introspection".to_string(),
+        url: url.to_string(),
+        headers: headers.clone(),
+        query: INTROSPECTION_QUERY.to_string(),
+        variables: HashMap::new(),
+        auth: None,
+        after_response: None,
+    };
+
+    let response = execute_graphql(client, &request).await?;
+    let body = response.body.as_text().ok_or_else(|| {
+        KawooshError::InvalidRequest(
+            "Introspection returned non-text response".to_string(),
+        )
+    })?;
+
+    let result: IntrospectionResult =
+        serde_json::from_str(body).map_err(|e| {
+            KawooshError::InvalidRequest(format!(
+                "Failed to parse introspection result: {}",
+                e
+            ))
+        })?;
+
+    let schema = &result.data.__schema;
+
+    let mut types = HashMap::new();
+    for t in &schema.types {
+        let name = match &t.name {
+            Some(n) => n.clone(),
+            None => continue,
+        };
+        if name.starts_with("__") {
+            continue;
+        }
+
+        let fields = t
+            .fields
+            .as_ref()
+            .map(|fs| {
+                fs.iter()
+                    .map(|f| SchemaField {
+                        name: f.name.clone(),
+                        type_ref: format_type_ref(&f.field_type),
+                        args: f
+                            .args
+                            .iter()
+                            .map(|a| SchemaArg {
+                                name: a.name.clone(),
+                                type_ref: format_type_ref(&a.arg_type),
+                            })
+                            .collect(),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        types.insert(
+            name.clone(),
+            SchemaType {
+                name,
+                kind: t.kind.clone(),
+                fields,
+            },
+        );
+    }
+
+    Ok(GraphQlSchema {
+        query_type: schema.query_type.as_ref().map(|t| t.name.clone()),
+        mutation_type: schema
+            .mutation_type
+            .as_ref()
+            .map(|t| t.name.clone()),
+        types,
+    })
+}
+
+fn format_type_ref(t: &IntrospectionTypeRef) -> String {
+    match t.kind.as_str() {
+        "NON_NULL" => {
+            if let Some(inner) = &t.of_type {
+                format!("{}!", format_type_ref(inner))
+            } else {
+                "!".to_string()
+            }
+        }
+        "LIST" => {
+            if let Some(inner) = &t.of_type {
+                format!("[{}]", format_type_ref(inner))
+            } else {
+                "[]".to_string()
+            }
+        }
+        _ => t.name.clone().unwrap_or_else(|| "Unknown".to_string()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -208,5 +414,147 @@ mod tests {
         let resp = execute_graphql(&client, &req).await.unwrap();
         assert_eq!(resp.status, 200);
         assert!(resp.body.as_text().unwrap().contains("errors"));
+    }
+
+    #[tokio::test]
+    async fn test_introspect_schema() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({
+                    "data": {
+                        "__schema": {
+                            "queryType": {"name": "Query"},
+                            "mutationType": {"name": "Mutation"},
+                            "types": [
+                                {
+                                    "kind": "OBJECT",
+                                    "name": "Query",
+                                    "fields": [
+                                        {
+                                            "name": "users",
+                                            "args": [],
+                                            "type": {
+                                                "kind": "LIST",
+                                                "name": null,
+                                                "ofType": {
+                                                    "kind": "OBJECT",
+                                                    "name": "User",
+                                                    "ofType": null
+                                                }
+                                            }
+                                        },
+                                        {
+                                            "name": "user",
+                                            "args": [
+                                                {
+                                                    "name": "id",
+                                                    "type": {
+                                                        "kind": "NON_NULL",
+                                                        "name": null,
+                                                        "ofType": {
+                                                            "kind": "SCALAR",
+                                                            "name": "ID",
+                                                            "ofType": null
+                                                        }
+                                                    }
+                                                }
+                                            ],
+                                            "type": {
+                                                "kind": "OBJECT",
+                                                "name": "User",
+                                                "ofType": null
+                                            }
+                                        }
+                                    ]
+                                },
+                                {
+                                    "kind": "OBJECT",
+                                    "name": "User",
+                                    "fields": [
+                                        {
+                                            "name": "id",
+                                            "args": [],
+                                            "type": {"kind": "SCALAR", "name": "ID", "ofType": null}
+                                        },
+                                        {
+                                            "name": "name",
+                                            "args": [],
+                                            "type": {"kind": "SCALAR", "name": "String", "ofType": null}
+                                        },
+                                        {
+                                            "name": "email",
+                                            "args": [],
+                                            "type": {"kind": "SCALAR", "name": "String", "ofType": null}
+                                        }
+                                    ]
+                                },
+                                {
+                                    "kind": "SCALAR",
+                                    "name": "ID",
+                                    "fields": null
+                                },
+                                {
+                                    "kind": "SCALAR",
+                                    "name": "String",
+                                    "fields": null
+                                }
+                            ]
+                        }
+                    }
+                })),
+            )
+            .mount(&server)
+            .await;
+
+        let client = HttpClient::new();
+        let schema = introspect(
+            &client,
+            &format!("{}/graphql", server.uri()),
+            &HashMap::new(),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(schema.query_type, Some("Query".to_string()));
+        assert_eq!(schema.mutation_type, Some("Mutation".to_string()));
+
+        let query_type = schema.types.get("Query").unwrap();
+        assert_eq!(query_type.fields.len(), 2);
+        assert!(query_type.fields.iter().any(|f| f.name == "users"));
+        assert!(query_type.fields.iter().any(|f| f.name == "user"));
+
+        let user_type = schema.types.get("User").unwrap();
+        assert_eq!(user_type.fields.len(), 3);
+
+        let user_field = query_type
+            .fields
+            .iter()
+            .find(|f| f.name == "user")
+            .unwrap();
+        assert_eq!(user_field.args.len(), 1);
+        assert_eq!(user_field.args[0].name, "id");
+    }
+
+    #[test]
+    fn test_format_type_ref() {
+        let json = json!({
+            "kind": "NON_NULL",
+            "name": null,
+            "ofType": {
+                "kind": "LIST",
+                "name": null,
+                "ofType": {
+                    "kind": "OBJECT",
+                    "name": "User",
+                    "ofType": null
+                }
+            }
+        });
+        let type_ref: IntrospectionTypeRef =
+            serde_json::from_value(json).unwrap();
+        let display = format_type_ref(&type_ref);
+        assert_eq!(display, "[User]!");
     }
 }
