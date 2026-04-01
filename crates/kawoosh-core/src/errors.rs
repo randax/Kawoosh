@@ -19,6 +19,9 @@ pub enum KawooshError {
 
     #[error("HTTP error: {0}")]
     HttpError(String),
+
+    #[error("Secret not found: {0}. Run `kawoosh auth setup` to configure credentials.")]
+    SecretNotFound(String),
 }
 
 #[cfg(test)]
@@ -50,5 +53,12 @@ mod tests {
     fn test_http_error_display() {
         let err = KawooshError::HttpError("connection refused".to_string());
         assert_eq!(err.to_string(), "HTTP error: connection refused");
+    }
+
+    #[test]
+    fn test_secret_not_found_display() {
+        let err = KawooshError::SecretNotFound("kawoosh:myapi:token".to_string());
+        assert!(err.to_string().contains("kawoosh:myapi:token"));
+        assert!(err.to_string().contains("kawoosh auth setup"));
     }
 }
