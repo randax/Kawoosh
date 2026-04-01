@@ -13,4 +13,5 @@ pub mod resolve;
 pub mod response;
 pub mod runner;
 pub mod variables;
+pub mod websocket;
 pub mod workspace;
