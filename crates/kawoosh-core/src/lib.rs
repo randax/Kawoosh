@@ -3,6 +3,7 @@ pub mod collection;
 pub mod environment;
 pub mod errors;
 pub mod http;
+pub mod keychain;
 pub mod loader;
 pub mod request;
 pub mod resolve;
