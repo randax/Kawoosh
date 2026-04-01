@@ -1,0 +1,7 @@
+[workspace]
+members = [
+    "crates/kawoosh-core",
+    "crates/kawoosh-cli",
+    "crates/kawoosh-tui",
+]
+resolver = "2"
