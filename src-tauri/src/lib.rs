@@ -248,6 +248,7 @@ async fn send_adhoc_request(
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .manage(AppState {
             workspace: Mutex::new(None),
             client: HttpClient::new(),

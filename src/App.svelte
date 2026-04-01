@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { open } from "@tauri-apps/plugin-dialog";
   import { loadWorkspace, sendRequest, sendAdhocRequest } from "./lib/api";
   import type { WorkspaceInfo, ResponseInfo, AdHocHeader } from "./lib/types";
   import Sidebar from "./lib/Sidebar.svelte";
@@ -11,7 +12,6 @@
   let selectedRequest = $state(0);
   let selectedEnv: string | null = $state(null);
   let showWorkspacePanel = $state(false);
-  let workspacePath = $state("");
   let workspaceError: string | null = $state(null);
 
   // Ad-hoc request composer state
@@ -29,13 +29,15 @@
   // Are we sending a workspace request or an ad-hoc one?
   let mode: "adhoc" | "workspace" = $state("adhoc");
 
-  async function handleLoadWorkspace() {
-    if (!workspacePath.trim()) return;
+  async function handleOpenWorkspace() {
     try {
+      const selected = await open({ directory: true, title: "Open Kawoosh Workspace" });
+      if (!selected) return;
       workspaceError = null;
-      workspace = await loadWorkspace(workspacePath);
+      workspace = await loadWorkspace(selected);
       selectedCollection = 0;
       selectedRequest = 0;
+      showWorkspacePanel = true;
     } catch (e) {
       workspaceError = String(e);
     }
@@ -105,14 +107,8 @@
           />
         {:else}
           <div class="workspace-loader">
-            <h2>Open Workspace</h2>
-            <input
-              type="text"
-              bind:value={workspacePath}
-              placeholder="Path to workspace directory"
-              onkeydown={(e) => e.key === "Enter" && handleLoadWorkspace()}
-            />
-            <button onclick={handleLoadWorkspace}>Open</button>
+            <h2>Workspace</h2>
+            <button class="open-folder-btn" onclick={handleOpenWorkspace}>Open Folder...</button>
             {#if workspaceError}
               <p class="error">{workspaceError}</p>
             {/if}
@@ -256,26 +252,16 @@
     letter-spacing: 0.05em;
     margin: 0 0 16px 0;
   }
-  .workspace-loader input {
+  .open-folder-btn {
     width: 100%;
     background: #222;
     color: #ccc;
-    border: 1px solid #333;
-    padding: 8px;
-    border-radius: 4px;
-    font-size: 13px;
-    margin-bottom: 8px;
-    box-sizing: border-box;
-  }
-  .workspace-loader button {
-    width: 100%;
-    background: #1565c0;
-    color: white;
-    border: none;
-    padding: 8px;
+    border: 1px dashed #444;
+    padding: 12px;
     border-radius: 4px;
     cursor: pointer;
-    font-weight: 600;
+    font-size: 13px;
   }
+  .open-folder-btn:hover { background: #2a2a2a; border-color: #6ec6ff; color: #fff; }
   .error { color: #f44336; font-size: 12px; }
 </style>
