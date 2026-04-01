@@ -1,4 +1,5 @@
 pub mod auth;
+pub mod auth_resolve;
 pub mod collection;
 pub mod environment;
 pub mod errors;
