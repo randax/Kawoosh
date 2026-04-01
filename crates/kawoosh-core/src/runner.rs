@@ -13,27 +13,22 @@ use crate::response::HttpResponse;
 use crate::variables::VariableResolver;
 use crate::workspace::WorkspaceConfig;
 
+#[derive(Debug)]
 pub struct RunResult {
     pub request_name: String,
     pub response: HttpResponse,
     pub extraction: Option<ExtractionResult>,
 }
 
+#[derive(Debug)]
 pub struct CollectionRunResult {
     pub results: Vec<RunResult>,
     pub success: bool,
 }
 
+#[derive(Default)]
 pub struct RunOptions {
     pub continue_on_error: bool,
-}
-
-impl Default for RunOptions {
-    fn default() -> Self {
-        Self {
-            continue_on_error: false,
-        }
-    }
 }
 
 pub async fn run_collection(
@@ -41,9 +36,9 @@ pub async fn run_collection(
     workspace_config: &WorkspaceConfig,
     environment_vars: Option<&HashMap<String, String>>,
     secret_store: &dyn SecretStore,
+    client: &HttpClient,
     options: &RunOptions,
 ) -> Result<CollectionRunResult, KawooshError> {
-    let client = HttpClient::new();
     let mut extracted_vars: HashMap<String, String> = HashMap::new();
     let mut results = Vec::new();
     let mut success = true;
@@ -121,7 +116,7 @@ pub async fn run_collection(
                     resolve_graphql_request(gql_req, &resolver)?;
 
                 let response =
-                    execute_graphql(&client, &resolved).await?;
+                    execute_graphql(client, &resolved).await?;
 
                 let extraction =
                     if let Some(after) = &gql_req.after_response {
@@ -223,11 +218,13 @@ url: "{{base_url}}/users"
 "#,
         )]);
 
+        let client = HttpClient::new();
         let result = run_collection(
             &collection,
             &ws,
             None,
             &store,
+            &client,
             &RunOptions::default(),
         )
         .await
@@ -292,11 +289,13 @@ after_response:
             ),
         ]);
 
+        let client = HttpClient::new();
         let result = run_collection(
             &collection,
             &ws,
             None,
             &store,
+            &client,
             &RunOptions::default(),
         )
         .await
@@ -346,11 +345,13 @@ url: "{{base_url}}/never-reached"
             ),
         ]);
 
+        let client = HttpClient::new();
         let result = run_collection(
             &collection,
             &ws,
             None,
             &store,
+            &client,
             &RunOptions::default(),
         )
         .await
@@ -398,11 +399,13 @@ url: "{{base_url}}/ok"
             ),
         ]);
 
+        let client = HttpClient::new();
         let result = run_collection(
             &collection,
             &ws,
             None,
             &store,
+            &client,
             &RunOptions {
                 continue_on_error: true,
             },
@@ -452,11 +455,13 @@ url: "{{base_url}}/ok"
             path: std::path::PathBuf::from("/tmp/test"),
         };
 
+        let client = HttpClient::new();
         let result = run_collection(
             &collection,
             &ws,
             None,
             &store,
+            &client,
             &RunOptions::default(),
         )
         .await

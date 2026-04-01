@@ -152,6 +152,12 @@ impl HttpClient {
     }
 }
 
+impl Default for HttpClient {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 fn is_text_content_type(content_type: &str) -> bool {
     content_type.starts_with("text/")
         || content_type.contains("json")

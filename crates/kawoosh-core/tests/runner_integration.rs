@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::fs;
 use tempfile::TempDir;
 
+use kawoosh_core::http::HttpClient;
 use kawoosh_core::keychain::InMemorySecretStore;
 use kawoosh_core::loader::Workspace;
 use kawoosh_core::runner::{run_collection, RunOptions};
@@ -92,11 +93,13 @@ after_response:
 
     // Run the auth-flow collection
     let collection = &ws.collections[0];
+    let client = HttpClient::new();
     let result = run_collection(
         collection,
         &ws.config,
         None,
         &store,
+        &client,
         &RunOptions::default(),
     )
     .await

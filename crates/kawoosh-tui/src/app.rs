@@ -1,8 +1,5 @@
-use std::collections::HashMap;
-
 use kawoosh_core::graphql::execute_graphql;
 use kawoosh_core::http::HttpClient;
-use kawoosh_core::keychain::InMemorySecretStore;
 use kawoosh_core::loader::Workspace;
 use kawoosh_core::request::Request;
 use kawoosh_core::resolve::{resolve_graphql_request, resolve_rest_request};
@@ -27,13 +24,12 @@ pub struct App {
     pub env_name: Option<String>,
     pub scroll_offset: u16,
     client: HttpClient,
-    store: InMemorySecretStore,
 }
 
 #[derive(Debug)]
 pub enum SidebarEntry {
-    Collection { name: String, index: usize },
-    Request { name: String, collection_index: usize, request_index: usize },
+    Collection { name: String },
+    Request { name: String },
 }
 
 impl App {
@@ -50,26 +46,22 @@ impl App {
             env_name,
             scroll_offset: 0,
             client: HttpClient::new(),
-            store: InMemorySecretStore::new(HashMap::new()),
         }
     }
 
     pub fn sidebar_entries(&self) -> Vec<SidebarEntry> {
         let mut entries = Vec::new();
-        for (ci, col) in self.workspace.collections.iter().enumerate() {
+        for col in &self.workspace.collections {
             entries.push(SidebarEntry::Collection {
                 name: col.config.name.clone(),
-                index: ci,
             });
-            for (ri, (filename, _)) in col.requests.iter().enumerate() {
+            for (filename, _) in &col.requests {
                 let name = filename
                     .strip_suffix(".yaml")
                     .or_else(|| filename.strip_suffix(".yml"))
                     .unwrap_or(filename);
                 entries.push(SidebarEntry::Request {
                     name: name.to_string(),
-                    collection_index: ci,
-                    request_index: ri,
                 });
             }
         }
