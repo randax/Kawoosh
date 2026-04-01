@@ -16,6 +16,10 @@ impl HttpClient {
         }
     }
 
+    pub fn raw_client(&self) -> &reqwest::Client {
+        &self.client
+    }
+
     pub async fn send_rest(
         &self,
         request: &RestRequest,

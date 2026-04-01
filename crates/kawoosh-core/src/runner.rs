@@ -3,11 +3,12 @@ use std::collections::HashMap;
 use crate::auth_resolve::{apply_auth_to_request, effective_auth, resolve_auth};
 use crate::errors::KawooshError;
 use crate::extraction::{process_after_response, ExtractionResult};
+use crate::graphql::execute_graphql;
 use crate::http::HttpClient;
 use crate::keychain::SecretStore;
 use crate::loader::Collection;
 use crate::request::Request;
-use crate::resolve::resolve_rest_request;
+use crate::resolve::{resolve_graphql_request, resolve_rest_request};
 use crate::response::HttpResponse;
 use crate::variables::VariableResolver;
 use crate::workspace::WorkspaceConfig;
@@ -48,64 +49,111 @@ pub async fn run_collection(
     let mut success = true;
 
     for (_filename, request) in &collection.requests {
-        let Request::Rest(rest_req) = request else {
-            continue;
-        };
-
-        // Build merged variables: workspace + env + extracted (extracted wins)
-        let mut all_vars = workspace_config.variables.clone();
-        if let Some(env) = environment_vars {
-            for (k, v) in env {
-                all_vars.insert(k.clone(), v.clone());
-            }
-        }
-        for (k, v) in &extracted_vars {
-            all_vars.insert(k.clone(), v.clone());
-        }
-        let resolver = VariableResolver::new(&all_vars, None);
-
-        // Resolve variables in request
-        let mut resolved = resolve_rest_request(rest_req, &resolver)?;
-
-        // Apply auth cascade
-        let auth = effective_auth(
-            rest_req.auth.as_ref(),
-            collection.config.auth.as_ref(),
-            workspace_config.auth.as_ref(),
-        );
-        if let Some(auth_config) = auth {
-            let resolved_auth = resolve_auth(auth_config, secret_store)?;
-            apply_auth_to_request(&mut resolved, &resolved_auth);
-        }
-
-        // Send request
-        let response = client.send_rest(&resolved).await?;
-
-        // Process after_response
-        let extraction = if let Some(after) = &rest_req.after_response {
-            let result = process_after_response(after, &response)?;
-            extracted_vars.extend(result.variables.clone());
-            if !result.assertions_passed {
-                success = false;
-                if !options.continue_on_error {
-                    results.push(RunResult {
-                        request_name: rest_req.name.clone(),
-                        response,
-                        extraction: Some(result),
-                    });
-                    break;
+        match request {
+            Request::Rest(rest_req) => {
+                let mut all_vars = workspace_config.variables.clone();
+                if let Some(env) = environment_vars {
+                    for (k, v) in env {
+                        all_vars.insert(k.clone(), v.clone());
+                    }
                 }
-            }
-            Some(result)
-        } else {
-            None
-        };
+                for (k, v) in &extracted_vars {
+                    all_vars.insert(k.clone(), v.clone());
+                }
+                let resolver = VariableResolver::new(&all_vars, None);
 
-        results.push(RunResult {
-            request_name: rest_req.name.clone(),
-            response,
-            extraction,
-        });
+                let mut resolved =
+                    resolve_rest_request(rest_req, &resolver)?;
+
+                let auth = effective_auth(
+                    rest_req.auth.as_ref(),
+                    collection.config.auth.as_ref(),
+                    workspace_config.auth.as_ref(),
+                );
+                if let Some(auth_config) = auth {
+                    let resolved_auth =
+                        resolve_auth(auth_config, secret_store)?;
+                    apply_auth_to_request(&mut resolved, &resolved_auth);
+                }
+
+                let response = client.send_rest(&resolved).await?;
+
+                let extraction =
+                    if let Some(after) = &rest_req.after_response {
+                        let result =
+                            process_after_response(after, &response)?;
+                        extracted_vars.extend(result.variables.clone());
+                        if !result.assertions_passed {
+                            success = false;
+                            if !options.continue_on_error {
+                                results.push(RunResult {
+                                    request_name: rest_req.name.clone(),
+                                    response,
+                                    extraction: Some(result),
+                                });
+                                break;
+                            }
+                        }
+                        Some(result)
+                    } else {
+                        None
+                    };
+
+                results.push(RunResult {
+                    request_name: rest_req.name.clone(),
+                    response,
+                    extraction,
+                });
+            }
+            Request::GraphQl(gql_req) => {
+                let mut all_vars = workspace_config.variables.clone();
+                if let Some(env) = environment_vars {
+                    for (k, v) in env {
+                        all_vars.insert(k.clone(), v.clone());
+                    }
+                }
+                for (k, v) in &extracted_vars {
+                    all_vars.insert(k.clone(), v.clone());
+                }
+                let resolver = VariableResolver::new(&all_vars, None);
+
+                let resolved =
+                    resolve_graphql_request(gql_req, &resolver)?;
+
+                let response =
+                    execute_graphql(&client, &resolved).await?;
+
+                let extraction =
+                    if let Some(after) = &gql_req.after_response {
+                        let result =
+                            process_after_response(after, &response)?;
+                        extracted_vars.extend(result.variables.clone());
+                        if !result.assertions_passed {
+                            success = false;
+                            if !options.continue_on_error {
+                                results.push(RunResult {
+                                    request_name: gql_req.name.clone(),
+                                    response,
+                                    extraction: Some(result),
+                                });
+                                break;
+                            }
+                        }
+                        Some(result)
+                    } else {
+                        None
+                    };
+
+                results.push(RunResult {
+                    request_name: gql_req.name.clone(),
+                    response,
+                    extraction,
+                });
+            }
+            Request::WebSocket(_) => {
+                continue;
+            }
+        }
     }
 
     Ok(CollectionRunResult { results, success })
@@ -365,5 +413,64 @@ url: "{{base_url}}/ok"
         assert!(!result.success);
         assert_eq!(result.results.len(), 2);
         assert_eq!(result.results[1].response.status, 200);
+    }
+
+    #[tokio::test]
+    async fn test_run_collection_with_graphql() {
+        let server = MockServer::start().await;
+
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({
+                    "data": {"user": {"id": "1", "name": "Alice"}}
+                })),
+            )
+            .mount(&server)
+            .await;
+
+        let ws = workspace_config(&server.uri());
+        let store = InMemorySecretStore::new(HashMap::new());
+
+        // Build a GraphQL request directly since YAML with {{ }} is tricky
+        let gql_request = Request::GraphQl(crate::request::GraphQlRequest {
+            name: "Get User".to_string(),
+            url: format!("{}/graphql", server.uri()),
+            headers: HashMap::new(),
+            query: "{ user(id: 1) { id name } }".to_string(),
+            variables: HashMap::new(),
+            auth: None,
+            after_response: None,
+        });
+
+        let collection = Collection {
+            config: CollectionConfig {
+                name: "GQL Collection".to_string(),
+                auth: None,
+            },
+            requests: vec![("get-user.yaml".to_string(), gql_request)],
+            path: std::path::PathBuf::from("/tmp/test"),
+        };
+
+        let result = run_collection(
+            &collection,
+            &ws,
+            None,
+            &store,
+            &RunOptions::default(),
+        )
+        .await
+        .unwrap();
+
+        assert!(result.success);
+        assert_eq!(result.results.len(), 1);
+        assert_eq!(result.results[0].request_name, "Get User");
+        assert_eq!(result.results[0].response.status, 200);
+        assert!(result.results[0]
+            .response
+            .body
+            .as_text()
+            .unwrap()
+            .contains("Alice"));
     }
 }
